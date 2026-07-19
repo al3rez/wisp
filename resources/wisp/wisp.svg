@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Agents">
+  <defs>
+    <clipPath id="tileClip" clipPathUnits="userSpaceOnUse">
+      <rect x="16" y="16" width="480" height="480" rx="112"/>
+    </clipPath>
+    <linearGradient id="loop" x1="118" y1="170" x2="382" y2="394" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#13E8E1"/>
+      <stop offset="0.5" stop-color="#F3A7FF"/>
+      <stop offset="1" stop-color="#762BFF"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#050505"/>
+
+  <g clip-path="url(#tileClip)">
+    <path d="M0 357 116 165c27-45 73-69 126-69 79 0 143 64 143 143 0 24-6 47-17 69l-79 188" fill="none" stroke="#F7F7F7" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M0 357 116 165c27-45 73-69 126-69 79 0 143 64 143 143 0 24-6 47-17 69l-79 188" fill="none" stroke="url(#loop)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <path d="m220 228-14 27M281 254l-15 29" fill="none" stroke="#FFFFFF" stroke-width="17" stroke-linecap="round"/>
+  </g>
+</svg>
