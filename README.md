@@ -1,32 +1,41 @@
 # Wisp
 
 <p align="center">
-  <img src="resources/wisp/wisp.svg" alt="Wisp" width="160">
+  <img src="resources/wisp/wisp.svg" alt="Wisp logo" width="180">
 </p>
 
-<p align="center">A standalone desktop workspace for Claude Code and Codex CLI agents.</p>
+<p align="center">
+  A focused desktop workspace for local coding agents.<br>
+  Claude Code and Codex CLI sessions in a single app.
+</p>
 
-Wisp is an open-source, agents-first desktop application based on the Code - OSS source tree. It keeps the useful Agents window experience while running native Claude Code and Codex CLI sessions with the credentials and subscriptions already configured in those CLIs.
+<p align="center">
+  <a href="https://github.com/al3rez/wisp/releases">Releases</a> ·
+  <a href="#about">About</a> ·
+  <a href="#building">Building</a> ·
+  <a href="https://github.com/al3rez/wisp/issues">Issues</a>
+</p>
 
-## What Wisp Does
+## About
 
-- Creates and resumes Claude Code sessions without requiring GitHub Copilot sign-in.
-- Creates and resumes Codex CLI sessions through the native Codex app-server.
-- Shows agent history, changesets, terminals, permissions, MCP servers, skills, and plugins in one workspace.
-- Supports remote agent hosts over SSH.
-- Uses the existing Claude Code and Codex CLI configuration on the machine.
-- Keeps optional MCP integrations from taking down an entire chat when one server is unavailable.
+Wisp is a standalone desktop Agents workspace built from the Code - OSS source tree. It gives Claude Code and Codex CLI a dedicated desktop window while keeping the sessions, credentials, and subscriptions configured in those CLIs.
 
-Wisp does not provide Claude or Codex accounts. Install and authenticate the CLIs separately, then Wisp uses their local authentication.
+Wisp keeps the useful agent workflow in one place: conversation history, terminals, permissions, changesets, MCP servers, skills, plugins, and remote hosts over SSH.
 
-## Requirements
+Wisp does not require GitHub Copilot sign-in or a Copilot Pro subscription. Claude Code and Codex CLI remain separate products with their own authentication and terms.
+
+## Building
+
+Wisp is currently built from source.
+
+### Requirements
 
 - Windows, macOS, or Linux
 - Node.js 24.18 or newer
-- A working Claude Code CLI installation for Claude sessions
-- A working Codex CLI installation for Codex sessions
+- Claude Code CLI for Claude sessions
+- Codex CLI for Codex sessions
 
-## Run From Source
+### Build and run
 
 ```bash
 git clone https://github.com/al3rez/wisp.git
@@ -37,20 +46,6 @@ npm run wisp
 ```
 
 The legacy `npm run agents` command remains available as an alias.
-
-On Windows, Wisp can also be launched directly with:
-
-```powershell
-npm run wisp
-```
-
-## Authentication
-
-Wisp uses the native CLI authentication flows:
-
-- Claude sessions use the credentials configured by Claude Code.
-- Codex sessions use the credentials and configuration configured by Codex CLI.
-- GitHub Copilot Pro is not required for the standalone Wisp Agents window.
 
 ## Development
 
@@ -69,4 +64,4 @@ Wisp is an experimental personal distribution focused on local CLI agents. The a
 
 Wisp modifications are released under the MIT License. This repository contains substantial Code - OSS source code and retains the upstream copyright notices, `LICENSE.txt`, and `ThirdPartyNotices.txt` required by the included dependencies.
 
-Wisp is an independent distribution and is not Visual Studio Code, GitHub Copilot, Anthropic, or OpenAI. Claude Code and Codex CLI are separate products with their own terms and authentication requirements.
+Wisp is an independent distribution and is not Visual Studio Code, GitHub Copilot, Anthropic, or OpenAI.
