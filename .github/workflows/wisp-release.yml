@@ -89,6 +89,22 @@ jobs:
         shell: pwsh
         run: node build/npm/preinstall.ts
 
+      - name: Add Windows SDK tools to PATH
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        run: |
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $sdkVersion = Get-ChildItem -LiteralPath $sdkRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdkVersion) {
+            throw "Windows SDK directory not found at $sdkRoot"
+          }
+          $sdkTools = Join-Path $sdkVersion.FullName 'x64'
+          $signtool = Join-Path $sdkTools 'signtool.exe'
+          if (-not (Test-Path -LiteralPath $signtool)) {
+            throw "signtool.exe not found at $signtool"
+          }
+          $sdkTools | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Install build dependencies
         shell: bash
         working-directory: build
