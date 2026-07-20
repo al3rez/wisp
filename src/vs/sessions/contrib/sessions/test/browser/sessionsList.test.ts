@@ -13,6 +13,7 @@ import { computeReorderSortChanges, groupByDate, groupByWorkspace, groupSessions
 
 function createSession(id: string, opts: {
 	workspaceLabel?: string;
+	workspaceUri?: URI;
 	createdAt?: Date;
 	updatedAt?: Date;
 	isArchived?: boolean;
@@ -27,10 +28,15 @@ function createSession(id: string, opts: {
 		icon: Codicon.account,
 		createdAt,
 		workspace: observableValue(`workspace-${id}`, opts.workspaceLabel !== undefined ? {
-			uri: URI.parse(`session://workspace/${id}`),
+			uri: opts.workspaceUri ?? URI.parse(`session://workspace/${opts.workspaceLabel}`),
 			label: opts.workspaceLabel,
 			icon: Codicon.folder,
-			folders: [],
+			folders: opts.workspaceUri ? [{
+				root: opts.workspaceUri,
+				workingDirectory: opts.workspaceUri,
+				name: opts.workspaceLabel,
+				description: undefined,
+			}] : [],
 			requiresWorkspaceTrust: false,
 			isVirtualWorkspace: false,
 		} : undefined),
@@ -129,6 +135,18 @@ suite('Sessions - SessionsList Helpers', () => {
 			const groups = groupByWorkspace(sessions);
 
 			assert.strictEqual(groups[0].id, 'workspace:MyProject');
+		});
+
+		test('uses workspace paths to keep same-named folders separate', () => {
+			const firstPath = URI.file('C:/projects/first/fi');
+			const secondPath = URI.file('C:/projects/second/fi');
+			const groups = groupByWorkspace([
+				createSession('1', { workspaceLabel: 'fi', workspaceUri: firstPath }),
+				createSession('2', { workspaceLabel: 'fi', workspaceUri: secondPath }),
+			]);
+
+			assert.deepStrictEqual(groups.map(group => group.label), [firstPath.fsPath, secondPath.fsPath]);
+			assert.deepStrictEqual(groups.map(group => group.sessions.map(session => session.sessionId)), [['1'], ['2']]);
 		});
 	});
 

@@ -19,6 +19,7 @@ import { Disposable, DisposableStore, MutableDisposable, toDisposable } from '..
 import { MarkdownString } from '../../../../../base/common/htmlContent.js';
 import { IObservable, IReader, autorun, observableSignalFromEvent, observableValue } from '../../../../../base/common/observable.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
+import { extUri } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { fromNow } from '../../../../../base/common/date.js';
 import { KeyCode } from '../../../../../base/common/keyCodes.js';
@@ -848,7 +849,7 @@ class SessionItemRenderer implements ITreeRenderer<SessionListItem, FuzzyScore, 
 			}
 		}
 
-		return workspace.label;
+		return workspaceLocationLabel(workspace) || workspace.label;
 	}
 
 
@@ -929,6 +930,7 @@ class SessionSectionRenderer implements ITreeRenderer<SessionListItem, FuzzyScor
 		template.icon.style.display = sectionIcon ? '' : 'none';
 
 		template.label.textContent = element.label;
+		template.label.title = element.label;
 		if (this.hideSectionCount) {
 			template.count.textContent = '';
 			template.count.style.display = 'none';
@@ -1049,6 +1051,7 @@ class SessionGroupRenderer implements ITreeRenderer<SessionListItem, FuzzyScore,
 		template.container.classList.remove(SESSION_HEADER_DROP_TARGET_CLASS);
 
 		template.label.textContent = element.group.name;
+		template.label.title = element.group.name;
 		this.updateChevron(template, node.collapsible, node.collapsed);
 		template.toolbar.context = element;
 
@@ -1278,7 +1281,7 @@ interface ISessionAddToGroupDropTarget extends ISessionMembershipDropTarget {
 
 /** A top-level header (group or workspace section) currently being dragged to reorder. */
 interface IDraggedHeader {
-	/** The reorder identity (`group:<id>` or `workspace:<label>`). */
+	/** The reorder identity (`group:<id>` or `workspace:<identity>`). */
 	readonly id: string;
 	/** Whether the dragged header is a workspace section (vs. a user group). */
 	readonly isWorkspace: boolean;
@@ -2524,8 +2527,8 @@ export class SessionsList extends Disposable implements ISessionsList {
 			return false;
 		}
 		if (targetGroup === undefined && this.options.grouping() === SessionsGrouping.Workspace) {
-			const targetLabel = sessionWorkspaceLabel(target);
-			return dragged.every(s => sessionWorkspaceLabel(s) === targetLabel);
+			const targetWorkspaceKey = sessionWorkspaceKey(target);
+			return dragged.every(s => sessionWorkspaceKey(s) === targetWorkspaceKey);
 		}
 		return true;
 	}
@@ -2552,8 +2555,8 @@ export class SessionsList extends Disposable implements ISessionsList {
 			const targetGroup = this._sessionGroupsService.getGroupOfSession(target.sessionId);
 			scope = scope.filter(s => this._sessionGroupsService.getGroupOfSession(s.sessionId) === targetGroup);
 			if (targetGroup === undefined && grouping === SessionsGrouping.Workspace) {
-				const targetLabel = sessionWorkspaceLabel(target);
-				scope = scope.filter(s => sessionWorkspaceLabel(s) === targetLabel);
+				const targetWorkspaceKey = sessionWorkspaceKey(target);
+				scope = scope.filter(s => sessionWorkspaceKey(s) === targetWorkspaceKey);
 			}
 		}
 
@@ -2688,7 +2691,7 @@ export class SessionsList extends Disposable implements ISessionsList {
 			ids.add(`group:${group.id}`);
 		}
 		for (const session of this._sessionsManagementService.getSessions()) {
-			ids.add(`workspace:${sessionWorkspaceLabel(session)}`);
+			ids.add(`workspace:${sessionWorkspaceKey(session)}`);
 		}
 		return ids;
 	}
@@ -3283,38 +3286,95 @@ export function groupSessionsForList(
 	return sections;
 }
 
-/** The workspace group label a session belongs to (matches {@link groupByWorkspace}). */
+const UNKNOWN_WORKSPACE_KEY = '__unknown_workspace__';
+
+/**
+ * Returns a stable, path-based identity for the workspace a session belongs
+ * to. The URI is preferred over the display label so two folders with the
+ * same basename remain separate groups.
+ */
+function sessionWorkspaceKey(session: ISession): string {
+	const workspace = session.workspace.get();
+	if (!workspace) {
+		return UNKNOWN_WORKSPACE_KEY;
+	}
+
+	const folder = workspace.folders[0];
+	if (!folder) {
+		// Keep synthetic workspaces (for example, quick-chat test fixtures)
+		// compatible with their label-only identity.
+		return workspace.label || UNKNOWN_WORKSPACE_KEY;
+	}
+
+	return [
+		extUri.getComparisonKey(workspace.uri),
+		extUri.getComparisonKey(folder.root),
+		folder.workingDirectory ? extUri.getComparisonKey(folder.workingDirectory) : '',
+	].join('\n');
+}
+
+/**
+ * Formats a workspace URI for the sessions list. Local workspaces show their
+ * full filesystem path; remote and provider-backed workspaces retain their
+ * authority so the host is visible as part of the location.
+ */
+function workspaceLocationLabel(workspace: ISessionWorkspace): string | undefined {
+	if (workspace.folders.length === 0) {
+		return undefined;
+	}
+
+	const folder = workspace.folders[0];
+	const uri = folder.workingDirectory ?? folder.root;
+	if (uri.scheme === 'file') {
+		return uri.fsPath;
+	}
+	if (uri.scheme === GITHUB_REMOTE_FILE_SCHEME) {
+		return uri.path.replace(/^\/+/, '');
+	}
+	if (uri.authority && uri.path) {
+		return `${uri.authority}:${uri.path}`;
+	}
+	return uri.path || undefined;
+}
+
+/** The path-based workspace label a session displays and is grouped under. */
 function sessionWorkspaceLabel(session: ISession): string {
-	return session.workspace.get()?.label || localize('unknown', "Unknown");
+	const workspace = session.workspace.get();
+	if (!workspace) {
+		return localize('unknown', "Unknown");
+	}
+
+	return workspaceLocationLabel(workspace) || workspace.label || localize('unknown', "Unknown");
 }
 
 export function groupByWorkspace(sessions: ISession[]): ISessionSection[] {
-	const groups = new Map<string, ISession[]>();
+	const groups = new Map<string, { readonly label: string; readonly sessions: ISession[] }>();
 	for (const session of sessions) {
+		const key = sessionWorkspaceKey(session);
 		const label = sessionWorkspaceLabel(session);
-		let group = groups.get(label);
+		let group = groups.get(key);
 		if (!group) {
-			group = [];
-			groups.set(label, group);
+			group = { label, sessions: [] };
+			groups.set(key, group);
 		}
-		group.push(session);
+		group.sessions.push(session);
 	}
 
 	const unknownWorkspaceLabel = localize('unknown', "Unknown");
-	const order = [...groups.keys()]
-		.filter(k => k !== unknownWorkspaceLabel)
-		.sort((a, b) => a.localeCompare(b));
+	const order = [...groups.entries()]
+		.filter(([key]) => key !== UNKNOWN_WORKSPACE_KEY)
+		.sort(([aKey, a], [bKey, b]) => a.label.localeCompare(b.label) || aKey.localeCompare(bKey));
 
-	const result: ISessionSection[] = order.map(label => ({
-		id: `workspace:${label}`,
-		label,
-		sessions: groups.get(label)!,
+	const result: ISessionSection[] = order.map(([key, group]) => ({
+		id: `workspace:${key}`,
+		label: group.label,
+		sessions: group.sessions,
 	}));
 
 	// "Unknown Workspace" always at the bottom
-	const unknownWorkspace = groups.get(unknownWorkspaceLabel);
+	const unknownWorkspace = groups.get(UNKNOWN_WORKSPACE_KEY);
 	if (unknownWorkspace) {
-		result.push({ id: `workspace:${unknownWorkspaceLabel}`, label: unknownWorkspaceLabel, sessions: unknownWorkspace });
+		result.push({ id: `workspace:${UNKNOWN_WORKSPACE_KEY}`, label: unknownWorkspaceLabel, sessions: unknownWorkspace.sessions });
 	}
 
 	return result;

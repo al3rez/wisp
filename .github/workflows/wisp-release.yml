@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:
           - name: Windows x64
-            runner: windows-latest
+            runner: windows-2022
             platform: win32
             arch: x64
           - name: Linux x64
@@ -109,7 +109,7 @@ jobs:
       - name: Create macOS application icon
         if: matrix.platform == 'darwin'
         shell: bash
-        run: node --experimental-strip-types scripts/wisp/create-darwin-icon.ts
+        run: node --experimental-strip-types scripts/wisp/create-darwin-icon.mts
 
       - name: Download Electron runtime
         shell: bash
