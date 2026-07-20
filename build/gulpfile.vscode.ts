@@ -632,11 +632,17 @@ function patchWin32DependenciesTask(destinationFolderName: string) {
 			glob('**/tgrep.exe', { cwd }),
 			glob('**/*explorer_command*.dll', { cwd }),
 		])).flatMap(o => o);
+		// Optional SDK dependencies can retain native payloads for other platforms.
+		// rcedit only accepts Windows PE files, so skip ELF/Mach-O modules here.
+		const windowsDeps = deps.filter(dep => {
+			const header = fs.readFileSync(path.join(cwd, dep)).subarray(0, 2);
+			return header[0] === 0x4D && header[1] === 0x5A;
+		});
 		const packageJson = JSON.parse(await fs.promises.readFile(path.join(cwd, versionedResourcesFolder, 'resources', 'app', 'package.json'), 'utf8'));
 		const product = JSON.parse(await fs.promises.readFile(path.join(cwd, versionedResourcesFolder, 'resources', 'app', 'product.json'), 'utf8'));
 		const baseVersion = packageJson.version.replace(/-.*$/, '');
 
-		const patchPromises = deps.map<Promise<unknown>>(async dep => {
+		const patchPromises = windowsDeps.map<Promise<unknown>>(async dep => {
 			const basename = path.basename(dep);
 			const fullPath = path.join(cwd, dep);
 
