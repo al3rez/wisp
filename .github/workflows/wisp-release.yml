@@ -26,22 +26,18 @@ jobs:
             runner: windows-latest
             platform: win32
             arch: x64
-            shell: pwsh
           - name: Linux x64
             runner: ubuntu-24.04
             platform: linux
             arch: x64
-            shell: bash
           - name: macOS Intel
             runner: macos-15-intel
             platform: darwin
             arch: x64
-            shell: bash
           - name: macOS Apple Silicon
             runner: macos-14
             platform: darwin
             arch: arm64
-            shell: bash
 
     env:
       NPM_ARCH: ${{ matrix.arch }}
@@ -94,18 +90,18 @@ jobs:
         run: node build/npm/preinstall.ts
 
       - name: Install build dependencies
-        shell: ${{ matrix.shell }}
+        shell: bash
         working-directory: build
         run: |
           npm ci
 
       - name: Install application dependencies
-        shell: ${{ matrix.shell }}
+        shell: bash
         run: |
           npm ci
 
       - name: Download built-in extensions
-        shell: ${{ matrix.shell }}
+        shell: bash
         run: |
           node -e "require('node:fs').mkdirSync('.build', { recursive: true })"
           node build/lib/builtInExtensions.ts
@@ -116,11 +112,11 @@ jobs:
         run: node --experimental-strip-types scripts/wisp/create-darwin-icon.ts
 
       - name: Download Electron runtime
-        shell: ${{ matrix.shell }}
+        shell: bash
         run: npm run electron -- ${{ matrix.arch }}
 
       - name: Build Wisp application
-        shell: ${{ matrix.shell }}
+        shell: bash
         run: npm run gulp vscode-${{ matrix.platform }}-${{ matrix.arch }}-min
 
       - name: Package Windows installer
