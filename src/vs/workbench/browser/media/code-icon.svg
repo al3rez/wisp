@@ -1,1 +1,21 @@
-<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><style>.st0{fill:#f6f6f6;fill-opacity:0}.st1{fill:#fff}.st2{fill:#167abf}</style><path class="st0" d="M1024 1024H0V0h1024v1024z"/><path class="st1" d="M1024 85.333v853.333H0V85.333h1024z"/><path class="st2" d="M0 85.333h298.667v853.333H0V85.333zm1024 0v853.333H384V85.333h640zm-554.667 160h341.333v-64H469.333v64zm341.334 533.334H469.333v64h341.333l.001-64zm128-149.334H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64zm0-149.333H597.333v64h341.333l.001-64z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Wisp">
+  <defs>
+    <clipPath id="tileClip" clipPathUnits="userSpaceOnUse">
+      <rect x="16" y="16" width="480" height="480" rx="112"/>
+    </clipPath>
+    <linearGradient id="loop" x1="118" y1="170" x2="382" y2="394" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#13E8E1"/>
+      <stop offset="0.5" stop-color="#F3A7FF"/>
+      <stop offset="1" stop-color="#762BFF"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#050505"/>
+
+  <g clip-path="url(#tileClip)">
+    <path d="M0 357 116 165c27-45 73-69 126-69 79 0 143 64 143 143 0 24-6 47-17 69l-79 188" fill="none" stroke="#F7F7F7" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M0 357 116 165c27-45 73-69 126-69 79 0 143 64 143 143 0 24-6 47-17 69l-79 188" fill="none" stroke="url(#loop)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <path d="m220 228-14 27M281 254l-15 29" fill="none" stroke="#FFFFFF" stroke-width="17" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -183,7 +183,7 @@ export function defaultBrowserWindowOptions(accessor: ServicesAccessor, windowSt
 	if (isLinux) {
 		options.icon = join(environmentMainService.appRoot, 'resources/linux/wisp.png'); // always on Linux
 	} else if (isWindows) {
-		options.icon = join(environmentMainService.appRoot, 'resources/win32/wisp_150x150.png');
+		options.icon = join(environmentMainService.appRoot, 'resources/win32/wisp.ico');
 	}
 
 	if (isMacintosh) {
