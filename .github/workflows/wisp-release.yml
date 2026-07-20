@@ -136,7 +136,7 @@ jobs:
           tar -czf release/Wisp-linux-x64.tar.gz -C ../VSCode-linux-x64 .
           npm run gulp vscode-linux-x64-prepare-deb
           npm run gulp vscode-linux-x64-build-deb
-          cp .build/linux/deb/amd64/*.deb release/Wisp-linux-x64.deb
+          cp .build/linux/deb/amd64/deb/*.deb release/Wisp-linux-x64.deb
 
       - name: Package macOS artifacts
         if: matrix.platform == 'darwin'
