@@ -24,9 +24,15 @@ Wisp keeps the useful agent workflow in one place: conversation history, termina
 
 Wisp does not require GitHub Copilot sign-in or a Copilot Pro subscription. Claude Code and Codex CLI remain separate products with their own authentication and terms.
 
+## Install
+
+Download the latest build from [Releases](https://github.com/al3rez/wisp/releases). Windows provides a user installer, Linux provides a `.deb` and portable archive, and macOS provides Intel and Apple Silicon `.dmg` and `.zip` builds.
+
+The Windows and macOS builds are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may show a warning on first launch.
+
 ## Building
 
-Wisp is currently built from source.
+Release artifacts are built automatically by GitHub Actions when a `v*` tag is pushed.
 
 ### Requirements
 

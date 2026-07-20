@@ -1,0 +1,191 @@
+name: Wisp Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wisp-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-latest
+            platform: win32
+            arch: x64
+            shell: pwsh
+          - name: Linux x64
+            runner: ubuntu-24.04
+            platform: linux
+            arch: x64
+            shell: bash
+          - name: macOS Intel
+            runner: macos-15-intel
+            platform: darwin
+            arch: x64
+            shell: bash
+          - name: macOS Apple Silicon
+            runner: macos-14
+            platform: darwin
+            arch: arm64
+            shell: bash
+
+    env:
+      NPM_ARCH: ${{ matrix.arch }}
+      VSCODE_ARCH: ${{ matrix.arch }}
+      VSCODE_QUALITY: stable
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout Wisp
+        uses: actions/checkout@v6
+        with:
+          lfs: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libatk-bridge2.0-dev \
+            libgbm-dev \
+            libgtk-3-dev \
+            libkrb5-dev \
+            libnotify-bin \
+            libsecret-1-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxkbfile-dev \
+            pkg-config \
+            rpm
+
+      - name: Install macOS build dependencies
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: python3 -m pip install --break-system-packages setuptools
+
+      - name: Install Windows preinstall requirements
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        run: node build/npm/preinstall.ts
+
+      - name: Install build dependencies
+        shell: ${{ matrix.shell }}
+        working-directory: build
+        run: |
+          npm ci
+
+      - name: Install application dependencies
+        shell: ${{ matrix.shell }}
+        run: |
+          npm ci
+
+      - name: Download built-in extensions
+        shell: ${{ matrix.shell }}
+        run: |
+          node -e "require('node:fs').mkdirSync('.build', { recursive: true })"
+          node build/lib/builtInExtensions.ts
+
+      - name: Create macOS application icon
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: node --experimental-strip-types scripts/wisp/create-darwin-icon.ts
+
+      - name: Download Electron runtime
+        shell: ${{ matrix.shell }}
+        run: npm run electron -- ${{ matrix.arch }}
+
+      - name: Build Wisp application
+        shell: ${{ matrix.shell }}
+        run: npm run gulp vscode-${{ matrix.platform }}-${{ matrix.arch }}-min
+
+      - name: Package Windows installer
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        run: |
+          npm run gulp vscode-win32-x64-user-setup
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item .build\win32-x64\user-setup\*.exe release\WispSetup.exe
+
+      - name: Package Linux artifacts
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          tar -czf release/Wisp-linux-x64.tar.gz -C ../VSCode-linux-x64 .
+          npm run gulp vscode-linux-x64-prepare-deb
+          npm run gulp vscode-linux-x64-build-deb
+          cp .build/linux/deb/amd64/*.deb release/Wisp-linux-x64.deb
+
+      - name: Package macOS artifacts
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          app_path="../VSCode-darwin-${VSCODE_ARCH}/Wisp.app"
+          ditto -c -k --sequesterRsrc --keepParent "$app_path" "release/Wisp-macos-${VSCODE_ARCH}.zip"
+          node build/darwin/create-dmg.ts "$GITHUB_WORKSPACE/.." "$GITHUB_WORKSPACE/release"
+          mv "release/VSCode-darwin-${VSCODE_ARCH}.dmg" "release/Wisp-macos-${VSCODE_ARCH}.dmg"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: wisp-${{ matrix.platform }}-${{ matrix.arch }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/* --repo "$GH_REPO" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/* \
+              --repo "$GH_REPO" \
+              --title "Wisp $GITHUB_REF_NAME" \
+              --generate-notes \
+              --verify-tag
+          fi

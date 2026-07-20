@@ -1460,8 +1460,9 @@ export class CodeApplication extends Disposable {
 		const context = isLaunchedFromCli(process.env) ? OpenContext.CLI : OpenContext.DESKTOP;
 		const args = this.environmentMainService.args;
 
-		// Handle agents window first based on context
-		if (args['agents']) {
+		// Wisp is an agents-only distribution, so launch the Agents window from
+		// the app icon even when the platform does not provide shortcut arguments.
+		if (args['agents'] || this.productService.applicationName === 'wisp') {
 			return windowsMainService.openAgentsWindow({
 				context,
 				cli: args,
