@@ -136,6 +136,7 @@ jobs:
         if: matrix.platform == 'win32'
         shell: pwsh
         run: |
+          npm run gulp vscode-win32-x64-inno-updater
           npm run gulp vscode-win32-x64-user-setup
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item .build\win32-x64\user-setup\*.exe release\WispSetup.exe
