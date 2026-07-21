@@ -11,6 +11,7 @@ import { isWeb } from '../../../../../base/common/platform.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { IRemoteAgentHostService, RemoteAgentHostConnectionStatus } from '../../../../../platform/agentHost/common/remoteAgentHostService.js';
 import { TestInstantiationService } from '../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
+import { IProductService } from '../../../../../platform/product/common/productService.js';
 import { InMemoryStorageService, IStorageService } from '../../../../../platform/storage/common/storage.js';
 import { ISessionsProvider } from '../../../sessions/common/sessionsProvider.js';
 import { ISessionsProvidersChangeEvent, ISessionsProvidersService } from '../../../sessions/browser/sessionsProvidersService.js';
@@ -76,10 +77,11 @@ suite('AgentHostFilterService', () => {
 
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function createService(providers: StubSessionsProvidersService, storage = store.add(new InMemoryStorageService())) {
+	function createService(providers: StubSessionsProvidersService, storage = store.add(new InMemoryStorageService()), applicationName = 'code-oss') {
 		const instantiationService = store.add(new TestInstantiationService());
 		instantiationService.stub(ISessionsProvidersService, providers as unknown as ISessionsProvidersService);
 		instantiationService.stub(IRemoteAgentHostService, new StubRemoteAgentHostService() as unknown as IRemoteAgentHostService);
+		instantiationService.stub(IProductService, { applicationName } as IProductService);
 		instantiationService.stub(IStorageService, storage);
 		return store.add(instantiationService.createInstance(AgentHostFilterService));
 	}
@@ -168,6 +170,13 @@ suite('AgentHostFilterService', () => {
 		service.setSelectedProviderId(pid('localhost:4321'));
 		assert.strictEqual(service.selectedProviderId, pid('localhost:4321'));
 		service.setSelectedProviderId('agenthost-nonexistent');
+		assert.strictEqual(service.selectedProviderId, pid('localhost:4321'));
+	});
+
+	test('Wisp defaults to the first remote host on desktop', () => {
+		const providers = new StubSessionsProvidersService();
+		store.add(providers.registerProvider(new StubRemoteProvider('localhost:4321', 'Host A') as unknown as ISessionsProvider));
+		const service = createService(providers, undefined, 'wisp');
 		assert.strictEqual(service.selectedProviderId, pid('localhost:4321'));
 	});
 });

@@ -16,6 +16,7 @@ import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
 import { agentHostUri } from '../../../../../platform/agentHost/common/agentHostFileSystemProvider.js';
 import { AGENT_HOST_SCHEME, agentHostAuthority, fromAgentHostUri, toAgentHostUri } from '../../../../../platform/agentHost/common/agentHostUri.js';
+import { AgentHostConfigKey } from '../../../../../platform/agentHost/common/agentHostCustomizationConfig.js';
 import { type IAgentConnection, type IAgentSessionMetadata } from '../../../../../platform/agentHost/common/agentService.js';
 import { IRemoteAgentHostService, RemoteAgentHostConnectionStatus } from '../../../../../platform/agentHost/common/remoteAgentHostService.js';
 import type { ISessionGitState } from '../../../../../platform/agentHost/common/state/sessionState.js';
@@ -27,6 +28,7 @@ import { ILabelService } from '../../../../../platform/label/common/label.js';
 import { ILogService } from '../../../../../platform/log/common/log.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { IStorageService } from '../../../../../platform/storage/common/storage.js';
+import { IProductService } from '../../../../../platform/product/common/productService.js';
 import { IAgentHostActiveClientService } from '../../../../../workbench/contrib/chat/browser/agentSessions/agentHost/agentHostActiveClientService.js';
 import { IChatWidgetService } from '../../../../../workbench/contrib/chat/browser/chat.js';
 import { IChatService } from '../../../../../workbench/contrib/chat/common/chatService/chatService.js';
@@ -120,11 +122,10 @@ export class RemoteAgentHostSessionsProvider extends BaseAgentHostSessionsProvid
 	/** Storage key used for persisting {@link _sessionCache} snapshots. */
 	private readonly _storageKey: string;
 	/**
-	 * When `true`, the provider has been marked unreachable and sessions are
-	 * hidden from {@link getSessions}, even though {@link _sessionCache} and
-	 * persistent storage are retained. Cleared when a new connection is wired
-	 * up in {@link setConnection}, at which point the cached entries are
-	 * re-announced so the UI can repopulate.
+	 * When `true`, the provider has been marked unreachable. Standard VS Code
+	 * surfaces hide the cache while Wisp keeps it visible as inactive rows;
+	 * {@link _sessionCache} and persistent storage are retained in either case.
+	 * Cleared when a new connection is wired up in {@link setConnection}.
 	 */
 	private _unpublished = false;
 
@@ -148,6 +149,7 @@ export class RemoteAgentHostSessionsProvider extends BaseAgentHostSessionsProvid
 		@IAgentHostActiveClientService activeClientService: IAgentHostActiveClientService,
 		@IDialogService dialogService: IDialogService,
 		@IWorkspaceTrustManagementService workspaceTrustManagementService: IWorkspaceTrustManagementService,
+		@IProductService private readonly _productService: IProductService,
 	) {
 		super(chatSessionsService, chatService, chatWidgetService, languageModelsService, _configurationService, logService, gitHubService, instantiationService, sessionsService, activeClientService, storageService, dialogService, workspaceTrustManagementService);
 
@@ -182,6 +184,12 @@ export class RemoteAgentHostSessionsProvider extends BaseAgentHostSessionsProvid
 
 	protected get authenticationPending(): IObservable<boolean> { return this._authenticationPending; }
 
+	protected override _shouldAdvertiseAgent(provider: string): boolean {
+		// Wisp owns the native CLI transports. The Copilot provider is backed by
+		// GitHub authentication and must not appear in the remote agent picker.
+		return !(this._productService.applicationName === 'wisp' && provider === 'copilotcli');
+	}
+
 	/**
 	 * Suspend cache-change tracking while sessions are unpublished (offline) so
 	 * the on-disk snapshot survives an unreachable host. See
@@ -208,7 +216,12 @@ export class RemoteAgentHostSessionsProvider extends BaseAgentHostSessionsProvid
 	}
 
 	override getSessions(): ISession[] {
-		return this._unpublished ? [] : super.getSessions();
+		// Wisp keeps cached remote sessions in the sidebar after disconnect so
+		// users can still see the machine's history and reconnect from its header.
+		// Other products retain the original behavior and hide unreachable rows.
+		return this._unpublished && this._productService.applicationName !== 'wisp'
+			? []
+			: super.getSessions();
 	}
 
 	protected override mapWorkingDirectoryUri(uri: URI): URI {
@@ -255,9 +268,8 @@ export class RemoteAgentHostSessionsProvider extends BaseAgentHostSessionsProvid
 	/**
 	 * Tear down the active connection for this host. Tunnel-backed providers
 	 * use their relay hook; other providers fall back to the generic remote
-	 * agent host disconnect path. Cached sessions are hidden from the UI so
-	 * the sessions list reflects the disconnected state; the persisted cache
-	 * is retained so sessions can be restored on reconnect.
+	 * agent host disconnect path. Wisp keeps the persisted cache visible so
+	 * the sessions list can render it as inactive rows until reconnect.
 	 */
 	async disconnect(): Promise<void> {
 		this.unpublishCachedSessions();
@@ -308,10 +320,12 @@ export class RemoteAgentHostSessionsProvider extends BaseAgentHostSessionsProvid
 		if (rootStateValue && !(rootStateValue instanceof Error)) {
 			this._syncSessionTypesFromRootState(rootStateValue);
 			this._syncRootConfigFromRootState(rootStateValue);
+			this._ensureWispNativeAgentTransport();
 		}
 		this._connectionListeners.add(connection.rootState.onDidChange(rootState => {
 			this._syncSessionTypesFromRootState(rootState);
 			this._syncRootConfigFromRootState(rootState);
+			this._ensureWispNativeAgentTransport();
 		}));
 
 		this._attachConnectionListeners(connection, this._connectionListeners);
@@ -320,6 +334,23 @@ export class RemoteAgentHostSessionsProvider extends BaseAgentHostSessionsProvid
 		// `_refreshSessions` owns `_cacheInitialized` (set on a successful
 		// list) and arms a backoff retry if the first attempt fails.
 		this._refreshSessions(wasUnpublished);
+	}
+
+	private _ensureWispNativeAgentTransport(): void {
+		if (this._productService.applicationName !== 'wisp') {
+			return;
+		}
+
+		const rootConfig = this.getRootConfig();
+		if (!rootConfig) {
+			return;
+		}
+
+		for (const property of [AgentHostConfigKey.ClaudeUseCopilotProxy, AgentHostConfigKey.CodexUseCopilotProxy]) {
+			if (rootConfig.schema.properties[property] && rootConfig.values[property] !== false) {
+				void this.setRootConfigValue(property, false);
+			}
+		}
 	}
 
 	/**
@@ -358,13 +389,11 @@ export class RemoteAgentHostSessionsProvider extends BaseAgentHostSessionsProvid
 	}
 
 	/**
-	 * Hide cached sessions from the UI without discarding them. Called by the
-	 * host-tracking contributions when they determine the remote host is
-	 * unreachable (tunnel offline or SSH reconnect failed). The in-memory
-	 * cache and persisted storage are left intact so the sessions can be
-	 * restored if the host comes back online in this session, or on the next
-	 * launch. The next {@link setConnection} call re-announces the cached
-	 * entries.
+	 * Mark cached sessions as unreachable without discarding them. Standard
+	 * products hide them from the provider result; Wisp continues returning
+	 * them so the sessions list can render them inactive. The in-memory cache
+	 * and persisted storage are left intact so the sessions can be restored if
+	 * the host comes back online in this session, or on the next launch.
 	 */
 	unpublishCachedSessions(): void {
 		if (this._unpublished) {

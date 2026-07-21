@@ -9,6 +9,7 @@ import { autorun } from '../../../../base/common/observable.js';
 import { isWeb } from '../../../../base/common/platform.js';
 import { IRemoteAgentHostService, RemoteAgentHostConnectionStatus } from '../../../../platform/agentHost/common/remoteAgentHostService.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+import { IProductService } from '../../../../platform/product/common/productService.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { isAgentHostProvider, IAgentHostSessionsProvider } from '../../../common/agentHostSessionsProvider.js';
 import { ISessionsProvidersService } from '../../sessions/browser/sessionsProvidersService.js';
@@ -75,6 +76,7 @@ export class AgentHostFilterService extends Disposable implements IAgentHostFilt
 	constructor(
 		@ISessionsProvidersService private readonly _sessionsProvidersService: ISessionsProvidersService,
 		@IRemoteAgentHostService private readonly _remoteAgentHostService: IRemoteAgentHostService,
+		@IProductService private readonly _productService: IProductService,
 		@IStorageService private readonly _storageService: IStorageService,
 	) {
 		super();
@@ -123,7 +125,12 @@ export class AgentHostFilterService extends Disposable implements IAgentHostFilt
 	}
 
 	setSelectedProviderId(providerId: string): void {
-		if (!this._hosts.some(h => h.providerId === providerId)) {
+		// A provider can be registered before the reactive host list has run its
+		// first refresh. Accept that short-lived state so a restored workspace
+		// does not leave the Sessions sidebar scoped to a different host.
+		const isKnownHost = this._hosts.some(h => h.providerId === providerId)
+			|| isRemoteAgentHostProvider(this._sessionsProvidersService.getProvider(providerId));
+		if (!isKnownHost) {
 			return;
 		}
 		if (providerId === this._selectedProviderId) {
@@ -193,7 +200,8 @@ export class AgentHostFilterService extends Disposable implements IAgentHostFilt
 
 		this._hosts = hosts;
 
-		const validated = isWeb ? this._validate(this._selectedProviderId) : undefined;
+		const shouldDefaultToRemoteHost = isWeb || this._productService.applicationName === 'wisp';
+		const validated = shouldDefaultToRemoteHost ? this._validate(this._selectedProviderId) : undefined;
 		const selectionChanged = validated !== this._selectedProviderId;
 		if (selectionChanged) {
 			this._selectedProviderId = validated;

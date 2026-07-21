@@ -28,6 +28,7 @@ import { ChatAgentLocation, ChatConfiguration, ChatModeKind, ChatPermissionLevel
 import { basename, dirname, isEqual } from '../../../../../base/common/resources.js';
 import { IDeleteChatOptions, ISendRequestOptions, ISessionChangeEvent, ISessionModelPickerOptions, ISessionModelsSnapshot, ISessionsProvider } from '../../../../services/sessions/common/sessionsProvider.js';
 import { ISessionOptionGroup } from '../../../chat/browser/newSession.js';
+import product from '../../../../../platform/product/common/product.js';
 import { IsolationMode } from './isolationPicker.js';
 import { ILanguageModelToolsService } from '../../../../../workbench/contrib/chat/common/tools/languageModelToolsService.js';
 import { ChatMode, IChatMode, IChatModeService, isBuiltinChatMode } from '../../../../../workbench/contrib/chat/common/chatModes.js';
@@ -1420,14 +1421,17 @@ export class CopilotChatSessionsProvider extends Disposable implements ISessions
 	readonly label = localize('copilotChatSessionsProvider', "Copilot Chat");
 	readonly icon = Codicon.copilot;
 	readonly order = 0;
+	private readonly _isWisp = product.applicationName === 'wisp';
 
 	get sessionTypes(): readonly ISessionType[] {
 		const types: ISessionType[] = [];
-		if (this._isCopilotCliAvailable()) {
+		if (!this._isWisp && this._isCopilotCliAvailable()) {
 			types.push(CopilotCLISessionType);
 		}
-		types.push(CopilotCloudSessionType);
-		if (this._isClaudeAvailable()) {
+		if (!this._isWisp) {
+			types.push(CopilotCloudSessionType);
+		}
+		if (!this._isWisp && this._isClaudeAvailable()) {
 			types.push(ClaudeCodeSessionType);
 		}
 		return types;
@@ -1590,13 +1594,13 @@ export class CopilotChatSessionsProvider extends Disposable implements ISessions
 
 	getSessionTypes(workspaceUri: URI): ISessionType[] {
 		if (workspaceUri.scheme === GITHUB_REMOTE_FILE_SCHEME || workspaceUri.scheme === SessionType.CopilotCloud) {
-			return [CopilotCloudSessionType];
+			return this._isWisp ? [] : [CopilotCloudSessionType];
 		}
 		const types: ISessionType[] = [];
-		if (this._isCopilotCliAvailable()) {
+		if (!this._isWisp && this._isCopilotCliAvailable()) {
 			types.push(CopilotCLISessionType);
 		}
-		if (this._isClaudeAvailable()) {
+		if (!this._isWisp && this._isClaudeAvailable()) {
 			types.push(ClaudeCodeSessionType);
 		}
 		return types;

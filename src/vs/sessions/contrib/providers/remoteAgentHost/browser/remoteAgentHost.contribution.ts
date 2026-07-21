@@ -24,6 +24,7 @@ import { IDefaultAccountService } from '../../../../../platform/defaultAccount/c
 import { IInstantiationService, ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../../platform/log/common/log.js';
 import { INotificationService } from '../../../../../platform/notification/common/notification.js';
+import { IProductService } from '../../../../../platform/product/common/productService.js';
 import { Registry } from '../../../../../platform/registry/common/platform.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
 import { registerAction2 } from '../../../../../platform/actions/common/actions.js';
@@ -56,6 +57,7 @@ Registry.as<IAsyncChatSessionActivationRegistry>(ChatSessionsExtensions.AsyncAct
 
 async function waitForRemoteAgentHostActivation(accessor: ServicesAccessor, sessionType: string): Promise<boolean> {
 	const remoteAgentHostService = accessor.get(IRemoteAgentHostService);
+	const productService = accessor.get(IProductService);
 	const address = getAddressForSessionType(sessionType, remoteAgentHostService);
 	if (!address) {
 		return false;
@@ -70,7 +72,7 @@ async function waitForRemoteAgentHostActivation(accessor: ServicesAccessor, sess
 			}
 			if (rootState) {
 				const authority = agentHostAuthority(address);
-				return rootState.agents.some(agent => remoteAgentHostSessionTypeId(authority, agent.provider) === sessionType);
+				return rootState.agents.some(agent => isWispRemoteAgentAllowed(productService, agent.provider) && remoteAgentHostSessionTypeId(authority, agent.provider) === sessionType);
 			}
 
 			await Promise.race([
@@ -91,6 +93,10 @@ async function waitForRemoteAgentHostActivation(accessor: ServicesAccessor, sess
 
 		await Event.toPromise(remoteAgentHostService.onDidChangeConnections);
 	}
+}
+
+function isWispRemoteAgentAllowed(productService: IProductService, provider: string): boolean {
+	return !(productService.applicationName === 'wisp' && provider === 'copilotcli');
 }
 
 function getAddressForSessionType(sessionType: string, remoteAgentHostService: IRemoteAgentHostService): string | undefined {
@@ -262,6 +268,8 @@ export class RemoteAgentHostContribution extends Disposable implements IWorkbenc
 
 	/** Per-host SSH auto-reconnect state (timer + attempts + paused). */
 	private readonly _sshReconnectStates = this._register(new DisposableMap<string, SSHReconnectState>());
+	/** SSH hosts explicitly disconnected from Wisp; keep them configured but do not auto-reconnect. */
+	private readonly _manuallyDisconnectedSSHHosts = new Set<string>();
 
 	constructor(
 		@IRemoteAgentHostService private readonly _remoteAgentHostService: IRemoteAgentHostService,
@@ -280,6 +288,7 @@ export class RemoteAgentHostContribution extends Disposable implements IWorkbenc
 		@IAgentHostTerminalService private readonly _agentHostTerminalService: IAgentHostTerminalService,
 		@ITelemetryService private readonly _telemetryService: ITelemetryService,
 		@IAgentHostActiveClientService private readonly _activeClientService: IAgentHostActiveClientService,
+		@IProductService private readonly _productService: IProductService,
 	) {
 		super();
 
@@ -438,6 +447,10 @@ export class RemoteAgentHostContribution extends Disposable implements IWorkbenc
 				this._sshReconnectStates.deleteAndDispose(sshConfigHost);
 				continue;
 			}
+			if (this._manuallyDisconnectedSSHHosts.has(sshConfigHost)) {
+				this._logService.trace(`[RemoteAgentHost] SSH reconnect for ${sshConfigHost}: manually disconnected, skipping`);
+				continue;
+			}
 			if (this._pendingSSHReconnects.has(sshConfigHost)) {
 				this._logService.trace(`[RemoteAgentHost] SSH reconnect for ${sshConfigHost}: reconnect already in progress, skipping`);
 				continue;
@@ -484,6 +497,7 @@ export class RemoteAgentHostContribution extends Disposable implements IWorkbenc
 			});
 			return;
 		}
+		this._manuallyDisconnectedSSHHosts.delete(sshConfigHost);
 		if (this._pendingSSHReconnects.has(sshConfigHost)) {
 			await this._pendingSSHReconnects.get(sshConfigHost)!.catch(() => undefined);
 			return;
@@ -494,8 +508,19 @@ export class RemoteAgentHostContribution extends Disposable implements IWorkbenc
 
 	private async _disconnectSSHOnDemand(connection: IRemoteAgentHostSSHConnection): Promise<void> {
 		if (connection.sshConfigHost) {
+			if (this._productService.applicationName === 'wisp') {
+				this._manuallyDisconnectedSSHHosts.add(connection.sshConfigHost);
+			}
 			this._sshReconnectStates.deleteAndDispose(connection.sshConfigHost);
 		}
+
+		if (this._productService.applicationName === 'wisp') {
+			// Keep the configured SSH entry and provider registered so Wisp can
+			// render cached sessions and reconnect from the machine header.
+			await this._sshService.disconnect(sshConnectionKey(connection));
+			return;
+		}
+
 		await disconnectSSHEntry(connection, this._remoteAgentHostService, this._sshService);
 	}
 
@@ -789,7 +814,8 @@ export class RemoteAgentHostContribution extends Disposable implements IWorkbenc
 			return;
 		}
 
-		const incoming = new Set(rootState.agents.map(a => a.provider));
+		const advertisedAgents = rootState.agents.filter(agent => isWispRemoteAgentAllowed(this._productService, agent.provider));
+		const incoming = new Set(advertisedAgents.map(a => a.provider));
 
 		// Remove agents no longer present
 		for (const [provider] of connState.agents) {
@@ -800,11 +826,11 @@ export class RemoteAgentHostContribution extends Disposable implements IWorkbenc
 		}
 
 		// Authenticate using protectedResources from agent info
-		this._authenticateWithConnection(address, connection, rootState.agents)
+		this._authenticateWithConnection(address, connection, advertisedAgents)
 			.catch(() => { /* best-effort */ });
 
 		// Register new agents, push model updates to existing ones
-		for (const agent of rootState.agents) {
+		for (const agent of advertisedAgents) {
 			if (!connState.agents.has(agent.provider)) {
 				this._registerAgent(address, connection, agent, connState.name);
 			} else {
@@ -969,6 +995,12 @@ export class RemoteAgentHostContribution extends Disposable implements IWorkbenc
 		const authTokenCache = this._connections.get(address)?.authTokenCache;
 		provider?.setAuthenticationPending(true);
 		try {
+			// Native Wisp agents authenticate with their own CLI credentials. Do
+			// not run the GitHub/Copilot OAuth pass just because an older host
+			// advertises stale protected resources.
+			if (this._productService.applicationName === 'wisp') {
+				return;
+			}
 			await this._instantiationService.invokeFunction(authenticateProtectedResources, agents, {
 				authTokenCache,
 				logPrefix: '[RemoteAgentHost]',

@@ -7,8 +7,14 @@ import { Codicon } from '../../../../../base/common/codicons.js';
 import { toErrorMessage } from '../../../../../base/common/errorMessage.js';
 import { KeyChord, KeyCode, KeyMod } from '../../../../../base/common/keyCodes.js';
 import { isMobile, isWeb } from '../../../../../base/common/platform.js';
+import { Emitter } from '../../../../../base/common/event.js';
+import { Disposable } from '../../../../../base/common/lifecycle.js';
+import { IAction } from '../../../../../base/common/actions.js';
+import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize, localize2 } from '../../../../../nls.js';
-import { Action2, MenuId, MenuRegistry, registerAction2 } from '../../../../../platform/actions/common/actions.js';
+import { Action2, MenuId, MenuItemAction, MenuRegistry, registerAction2 } from '../../../../../platform/actions/common/actions.js';
+import { IActionViewItemService } from '../../../../../platform/actions/browser/actionViewItemService.js';
+import { ActionViewItem, IActionViewItemOptions } from '../../../../../base/browser/ui/actionbar/actionViewItems.js';
 import { CommandsRegistry, ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { ContextKeyExpr, IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
@@ -32,8 +38,12 @@ import { ChatContextKeys } from '../../../../../workbench/contrib/chat/common/ac
 import { AGENT_HOST_ENABLED_CONTEXT_KEY } from '../../../../../platform/agentHost/common/agentHostEnablementService.js';
 import { ISessionsPartService } from '../../../../services/sessions/browser/sessionsPartService.js';
 import { ISessionsService } from '../../../../services/sessions/browser/sessionsService.js';
+import { AgentHostFilterConnectionStatus, IAgentHostFilterService } from '../../../../services/agentHostFilter/common/agentHostFilter.js';
+import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../../workbench/common/contributions.js';
 
 const CLOSE_SESSION_COMMAND_ID = 'sessionsViewPane.closeSession';
+const REMOTE_HOST_SECTION_PREFIX = 'remote-host:';
+const REMOTE_HOST_CONNECTION_ACTION_ID = 'sessionsView.remoteHostConnection';
 registerAction2(class CloseSessionAction extends Action2 {
 	constructor() {
 		super({
@@ -522,6 +532,121 @@ registerAction2(class NewQuickChatAction extends Action2 {
 		accessor.get(ISessionsPartService).focusSession(activeQuickChat);
 	}
 });
+
+registerAction2(class RemoteHostConnectionAction extends Action2 {
+	constructor() {
+		super({
+			id: REMOTE_HOST_CONNECTION_ACTION_ID,
+			title: localize2('remoteHostConnection', "Connect or Disconnect Remote Host"),
+			icon: Codicon.debugDisconnect,
+			menu: [{
+				id: SessionSectionToolbarMenuId,
+				group: 'navigation',
+				order: 1,
+				when: ContextKeyExpr.regex(SessionSectionTypeContext.key, new RegExp(`^${REMOTE_HOST_SECTION_PREFIX}`)),
+			}]
+		});
+	}
+
+	run(accessor: ServicesAccessor, context?: ISessionSection): void {
+		if (!context?.id.startsWith(REMOTE_HOST_SECTION_PREFIX)) {
+			return;
+		}
+
+		const providerId = context.id.slice(REMOTE_HOST_SECTION_PREFIX.length);
+		const agentHostFilterService = accessor.get(IAgentHostFilterService);
+		const host = agentHostFilterService.hosts.find(host => host.providerId === providerId);
+		if (!host) {
+			return;
+		}
+
+		if (host.status === AgentHostFilterConnectionStatus.Disconnected) {
+			agentHostFilterService.reconnect(providerId);
+		} else {
+			agentHostFilterService.disconnect(providerId);
+		}
+	}
+});
+
+/** Renders the remote section connection action with the live host status icon. */
+class RemoteHostConnectionActionViewItem extends ActionViewItem {
+	constructor(
+		action: IAction,
+		options: IActionViewItemOptions,
+		@IAgentHostFilterService private readonly agentHostFilterService: IAgentHostFilterService,
+	) {
+		super(undefined, action, { ...options, icon: true, label: false });
+		this._register(this.agentHostFilterService.onDidChange(() => this.updateConnectionState()));
+	}
+
+	override setActionContext(context: unknown): void {
+		super.setActionContext(context);
+		this.updateConnectionState();
+	}
+
+	override render(container: HTMLElement): void {
+		super.render(container);
+		this.updateConnectionState();
+	}
+
+	private getHost() {
+		const section = this._context as ISessionSection | undefined;
+		if (!section?.id.startsWith(REMOTE_HOST_SECTION_PREFIX)) {
+			return undefined;
+		}
+
+		const providerId = section.id.slice(REMOTE_HOST_SECTION_PREFIX.length);
+		return this.agentHostFilterService.hosts.find(host => host.providerId === providerId);
+	}
+
+	protected override getTooltip(): string | undefined {
+		const host = this.getHost();
+		if (!host) {
+			return super.getTooltip();
+		}
+
+		switch (host.status) {
+			case AgentHostFilterConnectionStatus.Disconnected:
+				return localize('remoteHost.reconnect', "Reconnect to {0}", host.label);
+			case AgentHostFilterConnectionStatus.Connecting:
+				return localize('remoteHost.cancelConnection', "Cancel connection to {0}", host.label);
+			default:
+				return localize('remoteHost.disconnect', "Disconnect from {0}", host.label);
+		}
+	}
+
+	private updateConnectionState(): void {
+		if (!this.label) {
+			return;
+		}
+
+		const host = this.getHost();
+		const icon = host && host.status !== AgentHostFilterConnectionStatus.Disconnected
+			? Codicon.debugConnected
+			: Codicon.debugDisconnect;
+		this.label.className = `action-label ${ThemeIcon.asClassName(icon)}`;
+		this.updateTooltip();
+	}
+}
+
+class RemoteHostConnectionActionViewItemContribution extends Disposable implements IWorkbenchContribution {
+	static readonly ID = 'workbench.contrib.sessions.remoteHostConnectionActionViewItem';
+
+	constructor(@IActionViewItemService actionViewItemService: IActionViewItemService) {
+		super();
+
+		const onDidRegister = this._register(new Emitter<void>());
+		this._register(actionViewItemService.register(SessionSectionToolbarMenuId, REMOTE_HOST_CONNECTION_ACTION_ID, (action, options, instantiationService) => {
+			if (!(action instanceof MenuItemAction)) {
+				return undefined;
+			}
+			return instantiationService.createInstance(RemoteHostConnectionActionViewItem, action, options);
+		}, onDidRegister.event));
+		onDidRegister.fire();
+	}
+}
+
+registerWorkbenchContribution2(RemoteHostConnectionActionViewItemContribution.ID, RemoteHostConnectionActionViewItemContribution, WorkbenchPhase.AfterRestored);
 
 const ConfirmArchiveStorageKey = 'sessions.confirmArchive';
 

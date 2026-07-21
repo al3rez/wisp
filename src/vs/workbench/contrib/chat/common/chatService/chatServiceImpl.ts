@@ -60,6 +60,7 @@ import { ChatRequestHooks, mergeHooks } from '../promptSyntax/hookSchema.js';
 import { ComputeAutomaticInstructions } from '../promptSyntax/computeAutomaticInstructions.js';
 import { findLast } from '../../../../../base/common/arraysFind.js';
 import { ChatMode } from '../chatModes.js';
+import product from '../../../../../platform/product/common/product.js';
 
 const serializedChatKey = 'interactive.sessions';
 
@@ -536,7 +537,11 @@ export class ChatService extends Disposable implements IChatService {
 		// Activate the default extension provided agent but do not wait
 		// for it to be ready so that the session can be used immediately
 		// without having to wait for the agent to be ready.
-		this.activateDefaultAgent(model.initialLocation).catch(e => this.logService.error(e));
+		// Wisp uses native CLI agent hosts in its Agents window and does not
+		// ship an extension-provided default agent such as GitHub Copilot.
+		if (product.applicationName !== 'wisp') {
+			this.activateDefaultAgent(model.initialLocation).catch(e => this.logService.error(e));
+		}
 	}
 
 	async activateDefaultAgent(location: ChatAgentLocation): Promise<void> {

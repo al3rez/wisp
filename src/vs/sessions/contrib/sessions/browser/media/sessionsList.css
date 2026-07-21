@@ -123,6 +123,17 @@
 		color: var(--vscode-descriptionForeground);
 	}
 
+	/* Cached rows from a disconnected Wisp remote host remain visible as history,
+	 * but are intentionally subdued and have no row actions until reconnect. */
+	&.remote-host-inactive {
+		opacity: 0.55;
+		cursor: default;
+
+		.session-title-toolbar {
+			display: none !important;
+		}
+	}
+
 	&.sticky {
 		border-left: 2px solid var(--vscode-focusBorder);
 		padding-left: 4px;

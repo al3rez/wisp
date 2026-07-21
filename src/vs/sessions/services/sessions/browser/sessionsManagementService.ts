@@ -134,6 +134,13 @@ export class SessionsManagementService extends Disposable implements ISessionsMa
 		}
 		if (e.added.length) {
 			this._subscribeToProviders(e.added);
+			// A provider can hydrate persisted sessions before it is registered.
+			// Publish that initial snapshot so consumers that already rendered their
+			// list do not wait for a later host change to discover those sessions.
+			const added = e.added.flatMap(provider => provider.getSessions());
+			if (added.length > 0) {
+				this._onDidChangeSessions.fire({ added, removed: [], changed: [] });
+			}
 		}
 	}
 

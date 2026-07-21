@@ -8,6 +8,7 @@ import * as DOM from '../../../../../base/browser/dom.js';
 import { onUnexpectedError } from '../../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { autorun } from '../../../../../base/common/observable.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { isWeb } from '../../../../../base/common/platform.js';
 import { Orientation } from '../../../../../base/browser/ui/sash/sash.js';
 import { IView, Sizing, SplitView } from '../../../../../base/browser/ui/splitview/splitview.js';
@@ -168,7 +169,7 @@ export class SessionsView extends ViewPane {
 		// Sessions content container
 		const sessionsContent = DOM.append(sessionsSection, $('.agent-sessions-content'));
 
-		// Header row: "Sessions" label (left) + compact "New" button (right)
+		// Header row: the existing Sessions header and toolbar stay unchanged.
 		const headerRow = this.headerRow = DOM.append(sessionsContent, $('.agent-sessions-header-row'));
 		const headerLabel = this.headerLabel = DOM.append(headerRow, $('.agent-sessions-header-label'));
 
@@ -212,23 +213,9 @@ export class SessionsView extends ViewPane {
 			grouping: () => this.currentGrouping,
 			sorting: () => this.currentSorting,
 			findWidgetContainer,
-			onSessionOpen: (resource, preserveFocus, sideBySide) => {
-				const onOpened = () => {
-					if (isWeb && isPhoneLayout(this.layoutService)) {
-						this.layoutService.setPartHidden(true, Parts.SIDEBAR_PART);
-					}
-				};
-				if (sideBySide) {
-					// Alt-click: open the session to the right of the last visible session in the grid.
-					const session = this.sessionsManagementService.getSession(resource);
-					if (session) {
-						openSessionToTheSide(this.sessionsService, session, { preserveFocus }).then(onOpened).catch(onUnexpectedError);
-						return;
-					}
-				}
-				this.sessionsService.openSession(resource, { preserveFocus }).then(onOpened).catch(onUnexpectedError);
-			},
+			onSessionOpen: (resource, preserveFocus, sideBySide) => this.openSession(resource, preserveFocus, sideBySide),
 		}));
+
 		this._register(this.onDidChangeBodyVisibility(visible => sessionsControl.setVisible(visible)));
 
 		// Toggle header label/actions visibility when find widget opens/closes
@@ -379,6 +366,23 @@ export class SessionsView extends ViewPane {
 		}
 
 		this._register(DOM.scheduleAtNextAnimationFrame(DOM.getWindow(parent), () => this.layoutSidebarSplitView()));
+	}
+
+	private openSession(resource: URI, preserveFocus: boolean, sideBySide: boolean): void {
+		const onOpened = () => {
+			if (isWeb && isPhoneLayout(this.layoutService)) {
+				this.layoutService.setPartHidden(true, Parts.SIDEBAR_PART);
+			}
+		};
+		if (sideBySide) {
+			// Alt-click: open the session to the right of the last visible session in the grid.
+			const session = this.sessionsManagementService.getSession(resource);
+			if (session) {
+				openSessionToTheSide(this.sessionsService, session, { preserveFocus }).then(onOpened).catch(onUnexpectedError);
+				return;
+			}
+		}
+		this.sessionsService.openSession(resource, { preserveFocus }).then(onOpened).catch(onUnexpectedError);
 	}
 
 	focusCustomizations(): void {

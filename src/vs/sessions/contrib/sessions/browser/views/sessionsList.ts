@@ -72,19 +72,24 @@ import { IWorkbenchAssignmentService } from '../../../../../workbench/services/a
 // =============================================================================
 // eslint-disable-next-line no-restricted-imports
 import { IAgentSessionsService } from '../../../../../workbench/contrib/chat/browser/agentSessions/agentSessionsService.js';
-import { IAgentHostFilterService } from '../../../../services/agentHostFilter/common/agentHostFilter.js';
+import { AgentHostFilterConnectionStatus, IAgentHostFilterEntry, IAgentHostFilterService } from '../../../../services/agentHostFilter/common/agentHostFilter.js';
 import { LocalSelectionTransfer } from '../../../../../platform/dnd/browser/dnd.js';
 import { DraggedSessionIdentifier, SessionsDataTransfers } from '../../../../browser/dnd.js';
 import { IDragAndDropData } from '../../../../../base/browser/dnd.js';
 import { ElementsDragAndDropData, ListViewTargetSector } from '../../../../../base/browser/ui/list/listView.js';
 import { ISessionsProvidersService } from '../../../../services/sessions/browser/sessionsProvidersService.js';
+import { LOCAL_AGENT_HOST_PROVIDER_ID } from '../../../../common/agentHostSessionsProvider.js';
 import { buildSessionHoverContent } from '../sessionHoverContent.js';
 import { SessionStatusIcon } from '../../../../browser/sessionStatusIcon.js';
+import { IProductService } from '../../../../../platform/product/common/productService.js';
 
 const $ = DOM.$;
 
 const SESSION_SECTION_FOCUS_FROM_POINTER_CLASS = 'session-section-focus-from-pointer';
 const SESSION_HEADER_DROP_TARGET_CLASS = 'session-header-drop-target';
+const LOCAL_HOST_SECTION_ID = 'local-host';
+const REMOTE_HOST_SECTION_PREFIX = 'remote-host:';
+const REMOTE_HOST_INACTIVE_CLASS = 'remote-host-inactive';
 
 export const SessionItemToolbarMenuId = new MenuId('SessionItemToolbar');
 export const SessionItemContextMenuId = MenuId.SessionItemContextMenu;
@@ -374,7 +379,7 @@ class SessionItemRenderer implements ITreeRenderer<SessionListItem, FuzzyScore, 
 	readonly onDidApproveSession: Event<IApprovedSession> = this._onDidApproveSession.event;
 
 	constructor(
-		private readonly options: { grouping: () => SessionsGrouping; isPinned: (session: ISession) => boolean; isRead: (session: ISession) => boolean; visibleSessions: IObservable<readonly (IActiveSession | undefined)[]>; getMultiSelectedSessions: (session: ISession) => ISession[]; showHover: boolean; approvalRowMaxLines: number; toolbarMenuId: MenuId | undefined; handleToolbarAction?: (action: IAction, session: ISession) => boolean | Promise<boolean> },
+		private readonly options: { grouping: () => SessionsGrouping; isPinned: (session: ISession) => boolean; isRead: (session: ISession) => boolean; visibleSessions: IObservable<readonly (IActiveSession | undefined)[]>; getMultiSelectedSessions: (session: ISession) => ISession[]; showHover: boolean; approvalRowMaxLines: number; toolbarMenuId: MenuId | undefined; handleToolbarAction?: (action: IAction, session: ISession) => boolean | Promise<boolean>; isInactive?: (session: ISession) => boolean },
 		private readonly approvalModel: AgentSessionApprovalModel | undefined,
 		private readonly ciFixModel: ISessionCIFixModel | undefined,
 		private readonly instantiationService: IInstantiationService,
@@ -470,6 +475,9 @@ class SessionItemRenderer implements ITreeRenderer<SessionListItem, FuzzyScore, 
 
 	private renderSession(element: ISession, template: ISessionItemTemplate, matches?: IMatch[]): void {
 		template.elementDisposables.clear();
+		const isInactive = this.options.isInactive?.(element) ?? false;
+		template.container.classList.toggle(REMOTE_HOST_INACTIVE_CLASS, isInactive);
+		template.container.toggleAttribute('aria-disabled', isInactive);
 
 		// TEMPORARY (#320480): trigger lazy resolve of expensive session
 		// properties (e.g. changes) for rows that scroll into view, so providers
@@ -921,11 +929,13 @@ class SessionSectionRenderer implements ITreeRenderer<SessionListItem, FuzzyScor
 		this.templatesById.set(element.id, template);
 		template.container.classList.remove(SESSION_HEADER_DROP_TARGET_CLASS);
 
-		// Leading icon for the "Pinned" and "Chats" (quick chats) section headers.
+		// Leading icons for the special sections and Wisp machine sections.
 		// Templates are reused across rows, so recompute the icon every render.
 		const sectionIcon = element.id === QUICK_CHATS_SECTION_ID ? Codicon.commentDiscussion
 			: element.id === 'pinned' ? Codicon.pinned
-				: undefined;
+				: element.id === LOCAL_HOST_SECTION_ID ? Codicon.folder
+					: element.id.startsWith(REMOTE_HOST_SECTION_PREFIX) ? Codicon.deviceDesktop
+						: undefined;
 		template.icon.className = sectionIcon ? `session-section-icon ${ThemeIcon.asClassName(sectionIcon)}` : 'session-section-icon';
 		template.icon.style.display = sectionIcon ? '' : 'none';
 
@@ -1716,6 +1726,7 @@ export class SessionsList extends Disposable implements ISessionsList {
 		@ISessionGroupsService private readonly _sessionGroupsService: ISessionGroupsService,
 		@ISessionSectionOrderService private readonly _sessionSectionOrderService: ISessionSectionOrderService,
 		@IAgentHostFilterService private readonly _agentHostFilterService: IAgentHostFilterService,
+		@IProductService private readonly _productService: IProductService,
 		@IInstantiationService instantiationService: IInstantiationService,
 		@IContextKeyService private readonly contextKeyService: IContextKeyService,
 		@IStorageService private readonly storageService: IStorageService,
@@ -1780,7 +1791,7 @@ export class SessionsList extends Disposable implements ISessionsList {
 		const agentSessionsService = instantiationService.invokeFunction(accessor => accessor.get(IAgentSessionsService));
 		const voicePlaybackService = instantiationService.invokeFunction(accessor => accessor.get(IVoicePlaybackService));
 		const sessionRenderer = new SessionItemRenderer(
-			{ grouping: this.options.grouping, isPinned: s => this.isSessionPinned(s), isRead: s => s.isRead.get(), visibleSessions: this._sessionsService.visibleSessions, getMultiSelectedSessions: s => this.getMultiSelectedSessions(s), showHover: true, approvalRowMaxLines: DEFAULT_APPROVAL_ROW_MAX_LINES, toolbarMenuId: SessionItemToolbarMenuId },
+			{ grouping: this.options.grouping, isPinned: s => this.isSessionPinned(s), isRead: s => s.isRead.get(), visibleSessions: this._sessionsService.visibleSessions, getMultiSelectedSessions: s => this.getMultiSelectedSessions(s), showHover: true, approvalRowMaxLines: DEFAULT_APPROVAL_ROW_MAX_LINES, toolbarMenuId: SessionItemToolbarMenuId, isInactive: s => this.isDisconnectedRemoteSession(s) },
 			approvalModel,
 			undefined,
 			instantiationService,
@@ -1794,7 +1805,11 @@ export class SessionsList extends Disposable implements ISessionsList {
 
 		const showMoreRenderer = new SessionShowMoreRenderer();
 		const placeholderRenderer = new SessionPlaceholderRenderer();
-		const sectionRenderer = new SessionSectionRenderer(true /* hideSectionCount */, instantiationService, contextKeyService);
+		const sectionRenderer = new SessionSectionRenderer(
+			true /* hideSectionCount */,
+			instantiationService,
+			contextKeyService,
+		);
 		this._sectionRenderer = sectionRenderer;
 		const groupRenderer = new SessionGroupRenderer({
 			commitEdit: (group, name) => this.commitGroupEdit(group, name),
@@ -1924,7 +1939,14 @@ export class SessionsList extends Disposable implements ISessionsList {
 			if (isSessionPlaceholder(element)) {
 				return;
 			}
+			if (isSessionSection(element) && element.id.startsWith(REMOTE_HOST_SECTION_PREFIX)) {
+				this._agentHostFilterService.setSelectedProviderId(element.id.slice(REMOTE_HOST_SECTION_PREFIX.length));
+				return;
+			}
 			if (!isSessionSection(element) && !isSessionGroupItem(element)) {
+				if (this.isDisconnectedRemoteSession(element)) {
+					return;
+				}
 				this.markRead(element);
 				// A deliberate left mouse click on a session should move keyboard
 				// focus into the chat input so the user can start typing right
@@ -2111,9 +2133,15 @@ export class SessionsList extends Disposable implements ISessionsList {
 		const activeSession = this._sessionsService.activeSession.get();
 
 		// Filter by session type and status
+		const isWisp = this._productService.applicationName === 'wisp';
 		let filtered = this.sessions;
 		const hostFilter = this._agentHostFilterService.selectedProviderId;
-		if (hostFilter !== undefined) {
+		if (isWisp) {
+			// Wisp renders machine sessions in their machine section below Chats.
+			// Keep them out of the regular workspace grouping so they cannot also
+			// appear under workspace labels such as `ssh__mac`.
+			filtered = filtered.filter(session => !isWispMachineSession(session));
+		} else if (hostFilter !== undefined) {
 			filtered = filtered.filter(s => s.providerId === hostFilter);
 		}
 		if (this.excludedSessionTypes.size > 0) {
@@ -2133,7 +2161,7 @@ export class SessionsList extends Disposable implements ISessionsList {
 		// so it remains visible while selected
 		if (activeSession && !filtered.some(s => s.sessionId === activeSession.sessionId)) {
 			const match = this.sessions.find(s => s.sessionId === activeSession.sessionId);
-			if (match) {
+			if (match && (!isWisp || !isWispMachineSession(match))) {
 				filtered = [...filtered, match];
 			}
 		}
@@ -2330,6 +2358,28 @@ export class SessionsList extends Disposable implements ISessionsList {
 		const quickChatsSection = sections.find(s => s.id === QUICK_CHATS_SECTION_ID);
 		if (quickChatsSection) {
 			children.push(renderSection(quickChatsSection));
+		}
+
+		// Wisp keeps each machine at the same top-level as Chats. The existing
+		// session tree owns the scroll area, so machine rows do not need a second
+		// nested list or scrollbar.
+		if (isWisp) {
+			for (const host of this._agentHostFilterService.hosts) {
+				children.push(renderSection({
+					id: `${REMOTE_HOST_SECTION_PREFIX}${host.providerId}`,
+					label: host.label,
+					sessions: sessionsForRemoteHost(this.sessions, host),
+				}));
+			}
+
+			const localSessions = sessionsForLocalHost(this.sessions);
+			if (this._sessionsProvidersService.getProvider(LOCAL_AGENT_HOST_PROVIDER_ID) || localSessions.length > 0) {
+				children.push(renderSection({
+					id: LOCAL_HOST_SECTION_ID,
+					label: localize('localMachineSection', "Local"),
+					sessions: localSessions,
+				}));
+			}
 		}
 
 		const renderGroupById = (id: string): void => {
@@ -2733,6 +2783,9 @@ export class SessionsList extends Disposable implements ISessionsList {
 			this.showGroupContextMenu(element, e.anchor);
 			return;
 		}
+		if (this.isDisconnectedRemoteSession(element)) {
+			return;
+		}
 
 		const selectedSessions = this.getMultiSelectedSessions(element);
 
@@ -2865,6 +2918,16 @@ export class SessionsList extends Disposable implements ISessionsList {
 	/** Whether any registered provider can create quick chats (gates the always-visible "Chats" section). */
 	private _someProviderSupportsQuickChats(): boolean {
 		return this._sessionsProvidersService.getProviders().some(p => !!p.supportsQuickChats);
+	}
+
+	/** Cached remote rows stay visible in Wisp, but cannot be opened while their host is offline. */
+	private isDisconnectedRemoteSession(session: ISession): boolean {
+		if (this._productService.applicationName !== 'wisp' || !isRemoteAgentHostSession(session)) {
+			return false;
+		}
+
+		const host = this._agentHostFilterService.hosts.find(host => sessionBelongsToRemoteHost(session, host));
+		return host?.status === AgentHostFilterConnectionStatus.Disconnected;
 	}
 
 	// -- Read/Unread --
@@ -3228,6 +3291,36 @@ export function computeReorderSortChanges(input: IReorderSortInput): { set: Map<
 
 /** Fixed section id for workspace-less "quick chat" sessions. */
 export const QUICK_CHATS_SECTION_ID = 'quickchats';
+
+function isRemoteAgentHostSession(session: ISession): boolean {
+	return session.providerId.startsWith('agenthost-') || session.providerId.startsWith('remote-');
+}
+
+function isLocalAgentHostSession(session: ISession): boolean {
+	return session.providerId === LOCAL_AGENT_HOST_PROVIDER_ID;
+}
+
+function isWispMachineSession(session: ISession): boolean {
+	return isRemoteAgentHostSession(session) ||
+		(isLocalAgentHostSession(session) && !isQuickChatSession(session));
+}
+
+function sessionsForLocalHost(sessions: readonly ISession[]): ISession[] {
+	return sessions.filter(session => isLocalAgentHostSession(session) && !isQuickChatSession(session));
+}
+
+function sessionsForRemoteHost(sessions: readonly ISession[], host: IAgentHostFilterEntry): ISession[] {
+	return sessions.filter(session => sessionBelongsToRemoteHost(session, host));
+}
+
+function sessionBelongsToRemoteHost(session: ISession, host: IAgentHostFilterEntry): boolean {
+	const agentSessionTypePrefix = host.providerId.startsWith('agenthost-')
+		? `remote-${host.providerId.slice('agenthost-'.length)}-`
+		: undefined;
+
+	return session.providerId === host.providerId ||
+		(agentSessionTypePrefix !== undefined && session.providerId.startsWith(agentSessionTypePrefix));
+}
 
 /**
  * Whether a session is a workspace-less "quick chat", per the session's own

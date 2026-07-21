@@ -316,6 +316,7 @@ function startRemoteAgentHost(
 	cliBin: string | undefined,
 	cliDataDir: string | undefined,
 	commandOverride?: string,
+	prependUserLocalBin = false,
 ): Promise<{ port: number; connectionToken: string | undefined; pid: number | undefined; stream: SSHChannel }> {
 	return new Promise((resolve, reject) => {
 		if (!commandOverride && (!cliBin || !cliDataDir)) {
@@ -327,7 +328,10 @@ function startRemoteAgentHost(
 		// user's PATH and environment from ~/.bash_profile / ~/.bashrc
 		// (ssh2 exec runs a non-interactive non-login shell by default).
 		// Echo the PID so we can record it for process reuse detection.
-		const cmd = `bash -l -c ${shellEscape(`echo VSCODE_PID=$$ && exec ${baseCmd}`)}`;
+		const launchCmd = prependUserLocalBin
+			? `export PATH="$HOME/.local/bin:$PATH"; echo VSCODE_PID=$$ && exec ${baseCmd}`
+			: `echo VSCODE_PID=$$ && exec ${baseCmd}`;
+		const cmd = `bash -l -c ${shellEscape(launchCmd)}`;
 		logService.info(`${LOG_PREFIX} Starting remote agent host: ${cmd}`);
 
 		client.exec(cmd, (err: Error | undefined, stream: SSHChannel) => {
@@ -1364,9 +1368,9 @@ export class SSHRemoteAgentHostMainService extends Disposable implements ISSHRem
 	}
 
 	protected _startRemoteAgentHost(
-		client: SSHClient, cliBin: string | undefined, cliDataDir: string | undefined, commandOverride?: string,
+		client: SSHClient, cliBin: string | undefined, cliDataDir: string | undefined, commandOverride?: string, prependUserLocalBin?: boolean,
 	): Promise<{ port: number; connectionToken: string | undefined; pid: number | undefined; stream: SSHChannel }> {
-		return startRemoteAgentHost(client, this._logService, cliBin, cliDataDir, commandOverride);
+		return startRemoteAgentHost(client, this._logService, cliBin, cliDataDir, commandOverride, prependUserLocalBin ?? this._productService.applicationName === 'wisp');
 	}
 
 	protected async _createWebSocketRelay(

@@ -27,6 +27,7 @@ import { IChatRequestVariableEntry } from '../../../../workbench/contrib/chat/co
 import { IAgentHostFilterService } from '../../../services/agentHostFilter/common/agentHostFilter.js';
 import { IChatViewOptions } from '../../../browser/parts/chatView.js';
 import { SessionWorkspacePickerVisibleContext } from '../../../common/contextkeys.js';
+import { REMOTE_AGENT_HOST_PROVIDER_PREFIX } from '../../../common/agentHostSessionsProvider.js';
 
 // #region --- New Chat Widget ---
 
@@ -251,6 +252,10 @@ export class NewChatWidget extends Disposable {
 	private _seedWorkspaceDraft(): void {
 		const restoredFolderUri = this._workspacePicker.selectedFolderUri;
 		if (!this._syncWorkspacePickerFromActiveSession() && restoredFolderUri) {
+			// A restored workspace does not fire the picker selection event. Keep
+			// the Sessions sidebar scoped to the workspace's owning host before
+			// creating the restored draft.
+			this._syncAgentHostFilter(this._workspacePicker.selectedResolved?.providerId);
 			this._createNewSession(restoredFolderUri);
 		}
 	}
@@ -271,10 +276,11 @@ export class NewChatWidget extends Disposable {
 			return false;
 		}
 
+		this._syncAgentHostFilter(activeSession.providerId);
 		const sessionWorkspace = activeSession.workspace.get();
 		const folderUri = sessionWorkspace?.folders[0]?.root;
 		if (folderUri) {
-			this._workspacePicker.setSelectedWorkspace(folderUri, { fireEvent: false });
+			this._workspacePicker.setSelectedWorkspace(folderUri, { fireEvent: false, providerId: activeSession.providerId });
 		}
 
 		return true;
@@ -556,6 +562,11 @@ export class NewChatWidget extends Disposable {
 			return;
 		}
 
+		// The workspace picker carries the owning agent-host provider, while the
+		// sessions list filters by that provider. Keep both selections in sync so
+		// a remote workspace does not leave local sessions in the sidebar.
+		this._syncAgentHostFilter(this._workspacePicker.selectedResolved?.providerId);
+
 		const resolved = this.sessionsManagementService.resolveWorkspace(folderUri);
 		if (resolved?.workspace.requiresWorkspaceTrust) {
 			if (!await this._requestFolderTrust(folderUri)) {
@@ -565,6 +576,12 @@ export class NewChatWidget extends Disposable {
 
 		if (!this._store.isDisposed) {
 			this._createNewSession(folderUri);
+		}
+	}
+
+	private _syncAgentHostFilter(providerId: string | undefined): void {
+		if (providerId?.startsWith(REMOTE_AGENT_HOST_PROVIDER_PREFIX)) {
+			this.agentHostFilterService.setSelectedProviderId(providerId);
 		}
 	}
 

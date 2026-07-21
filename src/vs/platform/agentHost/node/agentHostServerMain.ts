@@ -328,6 +328,7 @@ async function main(): Promise<void> {
 		if (isAgentEnabled(process.env[AgentHostCodexAgentEnabledEnvVar], false) && (!environmentService.isBuilt || agentSdkDownloader.isAvailable(CodexSdkPackage))) {
 			const codexAgent = disposables.add(instantiationService.createInstance(CodexAgent));
 			agentService.registerProvider(codexAgent);
+			codexAgent.prewarmNativeConnection();
 			log('CodexAgent registered');
 		}
 	}

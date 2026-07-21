@@ -20,6 +20,7 @@ import { IConfigurationService } from '../../../../../../platform/configuration/
 import { IContextKeyService } from '../../../../../../platform/contextkey/common/contextkey.js';
 import { IKeybindingService } from '../../../../../../platform/keybinding/common/keybinding.js';
 import { IOpenerService } from '../../../../../../platform/opener/common/opener.js';
+import { IProductService } from '../../../../../../platform/product/common/productService.js';
 import { IStorageService } from '../../../../../../platform/storage/common/storage.js';
 import { ITelemetryService } from '../../../../../../platform/telemetry/common/telemetry.js';
 import { IWorkspaceContextService } from '../../../../../../platform/workspace/common/workspace.js';
@@ -106,6 +107,7 @@ export class SessionTypePickerActionItem extends ChatInputPickerActionViewItem {
 		@IStorageService protected readonly storageService: IStorageService,
 		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
 		@IAgentHostEnablementService private readonly agentHostEnablementService: IAgentHostEnablementService,
+		@IProductService private readonly productService: IProductService,
 	) {
 
 		const actionProvider: IActionWidgetDropdownActionProvider = {
@@ -218,9 +220,13 @@ export class SessionTypePickerActionItem extends ChatInputPickerActionViewItem {
 		};
 
 		const allAgentSessionItems: ISessionTypeItem[] = [localSessionItem];
+		const hideGitHubAgentTypes = this._isSessionsWindow && this.productService.applicationName === 'wisp';
 
 		const contributions = this.chatSessionsService.getAllChatSessionContributions();
 		for (const contribution of contributions) {
+			if (hideGitHubAgentTypes && this._isGitHubAgentType(contribution.type)) {
+				continue;
+			}
 			// TODO: Remove hardcoded providers from core
 			const agentSessionType = getAgentSessionProvider(contribution.type);
 			if (agentSessionType) {
@@ -248,6 +254,7 @@ export class SessionTypePickerActionItem extends ChatInputPickerActionViewItem {
 
 		// Filter out hidden items based on settings
 		const agentSessionItems = allAgentSessionItems.filter(item => this._isVisible(item.type));
+		this._sessionTypeItems = agentSessionItems;
 
 		// When the experimental "local agent host as default" setting is
 		// enabled, hoist the agent-host item to the front of the picker so it
@@ -261,7 +268,6 @@ export class SessionTypePickerActionItem extends ChatInputPickerActionViewItem {
 			}
 		}
 
-		this._sessionTypeItems = agentSessionItems;
 	}
 
 	/**
@@ -270,7 +276,33 @@ export class SessionTypePickerActionItem extends ChatInputPickerActionViewItem {
 	 * {@link AgentSessionProviders.Local}.
 	 */
 	protected _getDefaultSessionType(): AgentSessionTarget {
-		return getDefaultNewChatSessionType(this.configurationService, this.chatSessionsService, this.storageService, this.workspaceContextService.getWorkspace(), this.agentHostEnablementService.enabled) as AgentSessionTarget;
+		const defaultType = getDefaultNewChatSessionType(this.configurationService, this.chatSessionsService, this.storageService, this.workspaceContextService.getWorkspace(), this.agentHostEnablementService.enabled) as AgentSessionTarget;
+		if (this._isSessionsWindow && this.productService.applicationName === 'wisp') {
+			// Wisp's Agents window must not fall back to the local Copilot chat
+			// service. Prefer the native CLI hosts when the agent host has exposed
+			// them, then fall back to the extension-backed CLI providers.
+			if (defaultType === AgentSessionProviders.Local || this._isGitHubAgentType(defaultType)) {
+				return this._getPreferredWispAgentType() ?? AgentSessionProviders.Local;
+			}
+		}
+		return defaultType;
+	}
+
+	private _getPreferredWispAgentType(): AgentSessionTarget | undefined {
+		const preferredTypes: readonly AgentSessionTarget[] = [
+			AgentSessionProviders.AgentHostCodex,
+			AgentSessionProviders.AgentHostClaude,
+			AgentSessionProviders.Codex,
+			AgentSessionProviders.Claude,
+		];
+		return preferredTypes.find(type => this._sessionTypeItems.some(item => item.type === type && this._isSessionTypeEnabled(type)));
+	}
+
+	private _isGitHubAgentType(type: AgentSessionTarget): boolean {
+		return type === AgentSessionProviders.Background
+			|| type === AgentSessionProviders.Cloud
+			|| type === AgentSessionProviders.Claude
+			|| type === AgentSessionProviders.AgentHostCopilot;
 	}
 
 	protected _isVisible(type: AgentSessionTarget): boolean {
